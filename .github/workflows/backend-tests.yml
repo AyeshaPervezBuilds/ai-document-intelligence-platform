@@ -54,5 +54,6 @@ jobs:
         DATABASE_URL: postgresql+psycopg2://raguser:ragpassword@localhost:5432/ragdb
         JWT_SECRET_KEY: test-secret-key-for-ci
         GROQ_API_KEY: dummy-key-for-tests
+        RESEND_API_KEY: dummy-key-for-tests
       run: |
         pytest tests/ -v
