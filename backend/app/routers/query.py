@@ -1,3 +1,4 @@
+from app.services.replies import vary
 """Query endpoint — the heart of the RAG app.
 
 Flow:
@@ -31,7 +32,7 @@ def query_documents(
     candidates = hybrid_search(request.question, db, current_user.id, top_k=20)
     if not candidates:
         return QueryResponse(
-            answer="I don't have enough information in the provided documents to answer that.",
+            answer=vary("I don't have enough information in the provided documents to answer that."),
             citations=[],
             query=request.question,
         )
@@ -40,7 +41,7 @@ def query_documents(
     top_chunks = rerank(request.question, candidates, top_k=request.top_k)
     if not top_chunks:
         return QueryResponse(
-            answer="I don't have enough information in the provided documents to answer that.",
+            answer=vary("I don't have enough information in the provided documents to answer that."),
             citations=[],
             query=request.question,
         )
@@ -69,7 +70,7 @@ def query_documents(
     ]
 
     return QueryResponse(
-        answer=answer,
+        answer=vary(answer),
         citations=citations,
         query=request.question,
     ) 
