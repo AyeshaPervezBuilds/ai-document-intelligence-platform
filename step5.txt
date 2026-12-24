@@ -1,0 +1,477 @@
+===== app/routers/query.py =====
+from app.services.replies import vary
+"""Query endpoint — the heart of the RAG app.
+
+Flow:
+1. Receive user's question
+2. Hybrid retrieval (semantic + keyword)
+3. Cross-encoder reranking
+4. LLM generates answer with inline citations
+5. Return answer + full citation details (for source viewer)
+"""
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.models.user import User
+from app.routers.auth import get_current_user
+from app.schemas.query import Citation, QueryRequest, QueryResponse
+from app.services.llm import generate_answer
+from app.services.reranker import rerank
+from app.services.retrieval import hybrid_search
+
+router = APIRouter(prefix="/query", tags=["query"])
+
+
+@router.post("", response_model=QueryResponse)
+def query_documents(
+    request: QueryRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # 1. Hybrid retrieval (top 20 candidates)
+    candidates = hybrid_search(request.question, db, current_user.id, top_k=20)
+    if not candidates:
+        return QueryResponse(
+            answer=vary("I don't have enough information in the provided documents to answer that."),
+            citations=[],
+            query=request.question,
+        )
+
+    # 2. Rerank down to top_k
+    top_chunks = rerank(request.question, candidates, top_k=request.top_k)
+    if not top_chunks:
+        return QueryResponse(
+            answer=vary("I don't have enough information in the provided documents to answer that."),
+            citations=[],
+            query=request.question,
+        )
+
+    # 3. LLM generates answer with inline citations
+    try:
+        answer = generate_answer(request.question, top_chunks)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"LLM generation failed: {str(e)}",
+        )
+
+    # 4. Build citation objects (index matches the [1], [2] in the answer)
+    citations = [
+        Citation(
+            index=i + 1,
+            chunk_id=chunk.chunk_id,
+            document_id=chunk.document_id,
+            document_filename=chunk.document_filename,
+            page_number=chunk.page_number,
+            content=chunk.content,
+            score=chunk.score,
+        )
+        for i, chunk in enumerate(top_chunks)
+    ]
+
+    return QueryResponse(
+        answer=vary(answer),
+        citations=citations,
+        query=request.question,
+    ) 
+===== app/routers/documents.py =====
+import os
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, status
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.models.document import Document
+from app.models.user import User
+from app.schemas.document import DocumentOut
+from app.services.ingestion import ingest_document 
+from app.routers.auth import get_current_user 
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+# Use a path relative to this file, so it works both locally and in CI
+UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_CONTENT_TYPES = {
+    "application/pdf": ".pdf",
+    "text/plain": ".txt",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+}
+
+MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
+
+
+@router.post("/upload", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Validate content type
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported file type: {file.content_type}. "
+                   f"Allowed: PDF, TXT, DOCX",
+        )
+
+    # Read file into memory and check size
+    contents = await file.read()
+    if len(contents) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File too large. Max size: {MAX_FILE_SIZE // (1024 * 1024)} MB",
+        )
+
+    # Generate unique filename on disk
+    extension = ALLOWED_CONTENT_TYPES[file.content_type]
+    stored_filename = f"{uuid.uuid4()}{extension}"
+    file_path = UPLOAD_DIR / stored_filename
+
+    # Write to disk
+    with open(file_path, "wb") as f:
+        f.write(contents)
+
+    # Save metadata in DB
+    document = Document(
+        user_id=current_user.id,
+        filename=file.filename or stored_filename,
+        file_path=str(file_path),
+        file_size=str(len(contents)),
+        content_type=file.content_type,
+        status="uploaded",
+    )
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+    background_tasks.add_task(ingest_document, document.id, db)
+    return document  
+
+
+@router.get("", response_model=list[DocumentOut])
+def list_documents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List all documents owned by the current user."""
+    documents = (
+        db.query(Document)
+        .filter(Document.user_id == current_user.id)
+        .order_by(Document.created_at.desc())
+        .all()
+    )
+    return documents
+
+
+@router.get("/{document_id}", response_model=DocumentOut)
+def get_document(
+    document_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get a single document by ID (only if owned by current user)."""
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.user_id == current_user.id)
+        .first()
+    )
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return document
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(
+    document_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete a document (file from disk + DB record)."""
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.user_id == current_user.id)
+        .first()
+    )
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    # Remove file from disk (if exists)
+    try:
+        if os.path.exists(document.file_path):
+            os.remove(document.file_path)
+    except OSError:
+        pass  # Don't fail the request if file removal fails
+
+    db.delete(document)
+    db.commit()
+    return None 
+===== app/schemas/document.py =====
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel
+
+
+class DocumentOut(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    filename: str
+    file_size: str
+    content_type: str | None
+    status: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True 
+===== app/services/retrieval.py =====
+"""Hybrid retrieval: semantic (pgvector) + keyword (BM25), then rerank.
+
+Why hybrid?
+- Semantic (embeddings): finds conceptually similar text, even with different words.
+- Keyword (BM25): finds exact term matches, good for names, codes, rare terms.
+- Combining both gives better recall than either alone.
+
+Why rerank?
+- Initial retrieval (top-20) is fast but coarse.
+- A cross-encoder reranks the top results against the query for precision.
+"""
+from dataclasses import dataclass
+
+from rank_bm25 import BM25Okapi
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.chunk import Chunk
+from app.models.document import Document
+from app.services.embeddings import embed_query
+
+
+@dataclass
+class RetrievedChunk:
+    chunk_id: str
+    document_id: str
+    document_filename: str
+    chunk_index: int
+    page_number: int | None
+    content: str
+    score: float
+    source: str  # "semantic", "keyword", or "hybrid"
+
+
+def semantic_search(
+    query: str, db: Session, user_id, top_k: int = 20
+) -> list[RetrievedChunk]:
+    """Vector similarity search using pgvector's cosine distance."""
+    query_vec = embed_query(query)
+
+    # pgvector: use <=> operator (cosine distance). Lower = more similar.
+    # We fetch top_k chunks owned by this user.
+    stmt = (
+        select(Chunk, Document.filename)
+        .join(Document, Chunk.document_id == Document.id)
+        .where(Document.user_id == user_id)
+        .where(Chunk.embedding.isnot(None))
+        .order_by(Chunk.embedding.cosine_distance(query_vec))
+        .limit(top_k)
+    )
+    rows = db.execute(stmt).all()
+
+    results: list[RetrievedChunk] = []
+    for chunk, filename in rows:
+        # cosine_distance = 1 - cosine_similarity, so similarity = 1 - distance
+        # We'll compute a pseudo-score in [0, 1] for ranking.
+        # (We can't access the distance directly here since we didn't select it.
+        #  For simplicity, we use rank-order scores below.)
+        results.append(
+            RetrievedChunk(
+                chunk_id=str(chunk.id),
+                document_id=str(chunk.document_id),
+                document_filename=filename,
+                chunk_index=chunk.chunk_index,
+                page_number=chunk.page_number,
+                content=chunk.content,
+                score=0.0,  # filled in below
+                source="semantic",
+            )
+        )
+
+    # Assign rank-based scores (higher = better)
+    n = len(results)
+    for i, r in enumerate(results):
+        r.score = (n - i) / n if n else 0.0
+
+    return results
+
+
+def keyword_search(
+    query: str, db: Session, user_id, top_k: int = 20
+) -> list[RetrievedChunk]:
+    """BM25 keyword search across user's chunks."""
+    # Fetch all chunks for this user (in a real prod system, we'd use a proper
+    # search index like Elasticsearch/OpenSearch; for a single-user portfolio
+    # project, in-memory BM25 over the user's chunks is fine).
+    stmt = (
+        select(Chunk, Document.filename)
+        .join(Document, Chunk.document_id == Document.id)
+        .where(Document.user_id == user_id)
+    )
+    rows = db.execute(stmt).all()
+    if not rows:
+        return []
+
+    tokenized_corpus = [c.content.lower().split() for c, _ in rows]
+    bm25 = BM25Okapi(tokenized_corpus)
+
+    tokenized_query = query.lower().split()
+    scores = bm25.get_scores(tokenized_query)
+
+    # Get top_k indices
+    indexed = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)[:top_k]
+
+    results: list[RetrievedChunk] = []
+    max_score = max((s for _, s in indexed), default=1.0) or 1.0
+    for idx, score in indexed:
+        if score <= 0:
+            continue  # skip zero-score matches
+        chunk, filename = rows[idx]
+        results.append(
+            RetrievedChunk(
+                chunk_id=str(chunk.id),
+                document_id=str(chunk.document_id),
+                document_filename=filename,
+                chunk_index=chunk.chunk_index,
+                page_number=chunk.page_number,
+                content=chunk.content,
+                score=score / max_score,
+                source="keyword",
+            )
+        )
+    return results
+
+
+def hybrid_search(
+    query: str, db: Session, user_id, top_k: int = 20
+) -> list[RetrievedChunk]:
+    """Combine semantic and keyword results via Reciprocal Rank Fusion (RRF)."""
+    semantic = semantic_search(query, db, user_id, top_k=top_k)
+    keyword = keyword_search(query, db, user_id, top_k=top_k)
+
+    # Reciprocal Rank Fusion: score = sum(1 / (k + rank))
+    # k=60 is the standard constant from the RRF paper.
+    RRF_K = 60
+    merged: dict[str, RetrievedChunk] = {}
+    fused_scores: dict[str, float] = {}
+
+    for source_list in (semantic, keyword):
+        for rank, item in enumerate(source_list):
+            rrf_score = 1.0 / (RRF_K + rank + 1)
+            if item.chunk_id not in merged:
+                merged[item.chunk_id] = item
+                fused_scores[item.chunk_id] = 0.0
+            fused_scores[item.chunk_id] += rrf_score
+
+    # Build final list
+    results = []
+    for chunk_id, item in merged.items():
+        item.score = fused_scores[chunk_id]
+        item.source = "hybrid"
+        results.append(item)
+
+    results.sort(key=lambda r: r.score, reverse=True)
+    return results[:top_k] 
+===== app/services/reranker.py =====
+"""Cross-encoder reranking for retrieved chunks.
+
+Why rerank?
+- Initial retrieval (semantic + BM25) is fast but coarse — it compares
+  query and chunk *separately* (bi-encoder), losing fine-grained relevance.
+- A cross-encoder reads the query and chunk *together* and scores their
+  relevance jointly. Much more accurate, but too slow to run over the
+  whole corpus.
+- Solution: retrieve top-N (e.g., 20) with hybrid search, then rerank to
+  pick top-K (e.g., 5) to send to the LLM.
+
+Model: BAAI/bge-reranker-base — 278M params, free, runs on CPU.
+"""
+from functools import lru_cache
+
+from sentence_transformers import CrossEncoder
+
+from app.services.retrieval import RetrievedChunk
+
+
+MODEL_NAME = "BAAI/bge-reranker-base"
+
+
+@lru_cache(maxsize=1)
+def get_reranker() -> CrossEncoder:
+    """Load and cache the reranker model."""
+    return CrossEncoder(MODEL_NAME)
+
+
+def rerank(
+    query: str,
+    chunks: list[RetrievedChunk],
+    top_k: int = 5,
+) -> list[RetrievedChunk]:
+    """Rerank chunks by cross-encoder relevance to the query.
+
+    Args:
+        query: user's question
+        chunks: candidate chunks from hybrid retrieval
+        top_k: how many to keep after reranking
+
+    Returns:
+        Top-k chunks sorted by cross-encoder score, each with `.score`
+        updated to a normalized value in [0, 1].
+    """
+    if not chunks:
+        return []
+
+    model = get_reranker()
+
+    # Build (query, passage) pairs
+    pairs = [(query, c.content) for c in chunks]
+
+    # Get raw scores (logits — can be negative, unbounded)
+    raw_scores = model.predict(pairs, show_progress_bar=False)
+
+    # Attach scores to chunks
+    scored = list(zip(chunks, raw_scores))
+    scored.sort(key=lambda x: x[1], reverse=True)
+
+    # Take top_k and normalize scores via softmax for display
+    top = scored[:top_k]
+    if not top:
+        return []
+
+    max_score = max(s for _, s in top)
+    # Softmax-like normalization
+    import math
+
+    exp_scores = [math.exp(s - max_score) for _, s in top]
+    total = sum(exp_scores) or 1.0
+
+    results: list[RetrievedChunk] = []
+    for (chunk, _raw), exp_s in zip(top, exp_scores):
+        chunk.score = exp_s / total
+        chunk.source = "reranked"
+        results.append(chunk)
+    return results 
+__init__.py
+__pycache__
+chunking.py
+email.py
+embeddings.py
+extraction.py
+extraction.py.bak
+ingestion.py
+llm.py
+replies.py
+reranker.py
+retrieval.py

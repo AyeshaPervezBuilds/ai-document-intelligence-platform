@@ -1,0 +1,274 @@
+===== backend/app/main.py =====
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.routers import auth, documents, query
+
+app = FastAPI(title="Document Intelligence Platform")
+
+# CORS — allow the Next.js frontend (running on a different origin)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # for development; lock down in production
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router)
+app.include_router(documents.router)
+app.include_router(query.router)
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"} 
+===== backend/app/models/__init__.py =====
+from app.models.user import User
+from app.models.document import Document
+from app.models.chunk import Chunk
+from app.models.password_reset import PasswordResetToken
+
+__all__ = ["User", "Document", "Chunk", "PasswordResetToken"] 
+===== backend/app/models/document.py =====
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Column, String, DateTime, ForeignKey, Text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship
+
+from app.db.session import Base 
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    filename = Column(String(255), nullable=False)
+    file_path = Column(Text, nullable=False)
+    file_size = Column(String, nullable=False)
+    content_type = Column(String(100), nullable=True)
+    status = Column(String(50), nullable=False, default="uploaded")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    owner = relationship("User", backref="documents") 
+===== backend/alembic/env.py =====
+from logging.config import fileConfig
+
+from sqlalchemy import engine_from_config
+from sqlalchemy import pool
+
+from alembic import context
+
+import sys
+import os
+
+sys.path.append(os.getcwd())
+
+from app.core.config import settings
+from app.db.base import Base
+
+config = context.config
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+config.set_main_option("sqlalchemy.url", settings.database_url)
+target_metadata = Base.metadata
+
+
+def run_migrations_offline() -> None:
+    url = config.get_main_option("sqlalchemy.url")
+    context.configure(
+        url=url,
+        target_metadata=target_metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+
+    with connectable.connect() as connection:
+        context.configure(connection=connection, target_metadata=target_metadata)
+
+        with context.begin_transaction():
+            context.run_migrations()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
+===== frontend/src/lib/api.ts =====
+// API client for talking to the FastAPI backend.
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL;
+
+if (!API_URL) {
+  throw new Error("NEXT_PUBLIC_API_URL is not set in .env.local");
+}
+
+const TOKEN_KEY = "rag_token";
+
+// ---- Token storage helpers ----
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+// ---- Types ----
+export interface User {
+  id: string;
+  email: string;
+}
+
+export interface Document {
+  id: string;
+  user_id: string;
+  filename: string;
+  file_size: string;
+  content_type: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface Citation {
+  index: number;
+  chunk_id: string;
+  document_id: string;
+  document_filename: string;
+  page_number: number | null;
+  content: string;
+  score: number;
+}
+
+export interface QueryResponse {
+  answer: string;
+  citations: Citation[];
+  query: string;
+}
+
+// ---- Core fetch wrapper ----
+async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  auth: boolean = true,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    ...((options.headers as Record<string, string>) || {}),
+  };
+
+  // Don't set Content-Type for FormData (browser sets it with boundary)
+  if (!(options.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  if (auth) {
+    const token = getToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+  }
+
+  const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+
+  if (!res.ok) {
+    let detail = `Request failed: ${res.status}`;
+    try {
+      const body = await res.json();
+      detail = body.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+
+  // 204 No Content
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  return res.json() as Promise<T>;
+}
+
+// ---- Auth ----
+export async function register(email: string, password: string): Promise<User> {
+  return apiFetch<User>(
+    "/auth/register",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    false,
+  );
+}
+
+export async function login(email: string, password: string): Promise<string> {
+  const res = await apiFetch<{ access_token: string; token_type: string }>(
+    "/auth/login",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    false,
+  );
+  setToken(res.access_token);
+  return res.access_token;
+}
+
+export async function getMe(): Promise<User> {
+  return apiFetch<User>("/auth/me");
+}
+
+export function logout() {
+  clearToken();
+}
+
+// ---- Documents ----
+export async function listDocuments(): Promise<Document[]> {
+  return apiFetch<Document[]>("/documents");
+}
+
+export async function uploadDocument(file: File): Promise<Document> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<Document>("/documents/upload", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  return apiFetch<void>(`/documents/${id}`, { method: "DELETE" });
+}
+
+// ---- Query ----
+export async function queryDocuments(
+  question: string,
+  top_k: number = 5,
+): Promise<QueryResponse> {
+  return apiFetch<QueryResponse>("/query", {
+    method: "POST",
+    body: JSON.stringify({ question, top_k }),
+  });
+} 
