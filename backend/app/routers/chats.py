@@ -5,7 +5,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+import os
+
 from app.models.chat import ChatSession
+from app.models.document import Document
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
@@ -37,6 +40,11 @@ def save_chat(chat_id: int, body: ChatIn, db: Session = Depends(get_db),
 @router.delete("/{chat_id}", status_code=204)
 def delete_chat(chat_id: int, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)):
+    for doc in db.query(Document).filter(Document.user_id == user.id, Document.chat_id == chat_id):
+        if os.path.exists(doc.file_path):
+            os.remove(doc.file_path)
+        db.delete(doc)
+    db.commit()
     row = db.get(ChatSession, (user.id, chat_id))
     if row:
         db.delete(row)

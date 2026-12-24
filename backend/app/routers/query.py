@@ -29,7 +29,7 @@ def query_documents(
     current_user: User = Depends(get_current_user),
 ):
     # 1. Hybrid retrieval (top 20 candidates)
-    candidates = hybrid_search(request.question, db, current_user.id, top_k=20)
+    candidates = hybrid_search(request.question, db, current_user.id, top_k=20, chat_id=request.chat_id)
     if not candidates:
         return QueryResponse(
             answer=vary("I don't have enough information in the provided documents to answer that."),

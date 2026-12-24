@@ -12,7 +12,7 @@ Why rerank?
 from dataclasses import dataclass
 
 from rank_bm25 import BM25Okapi
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.orm import Session
 
 from app.models.chunk import Chunk
@@ -33,7 +33,7 @@ class RetrievedChunk:
 
 
 def semantic_search(
-    query: str, db: Session, user_id, top_k: int = 20
+    query: str, db: Session, user_id, top_k: int = 20, chat_id=None
 ) -> list[RetrievedChunk]:
     """Vector similarity search using pgvector's cosine distance."""
     query_vec = embed_query(query)
@@ -44,6 +44,7 @@ def semantic_search(
         select(Chunk, Document.filename)
         .join(Document, Chunk.document_id == Document.id)
         .where(Document.user_id == user_id)
+        .where(Document.chat_id == chat_id if chat_id is not None else true())
         .where(Chunk.embedding.isnot(None))
         .order_by(Chunk.embedding.cosine_distance(query_vec))
         .limit(top_k)
@@ -78,7 +79,7 @@ def semantic_search(
 
 
 def keyword_search(
-    query: str, db: Session, user_id, top_k: int = 20
+    query: str, db: Session, user_id, top_k: int = 20, chat_id=None
 ) -> list[RetrievedChunk]:
     """BM25 keyword search across user's chunks."""
     # Fetch all chunks for this user (in a real prod system, we'd use a proper
@@ -88,6 +89,7 @@ def keyword_search(
         select(Chunk, Document.filename)
         .join(Document, Chunk.document_id == Document.id)
         .where(Document.user_id == user_id)
+        .where(Document.chat_id == chat_id if chat_id is not None else true())
     )
     rows = db.execute(stmt).all()
     if not rows:
@@ -124,11 +126,11 @@ def keyword_search(
 
 
 def hybrid_search(
-    query: str, db: Session, user_id, top_k: int = 20
+    query: str, db: Session, user_id, top_k: int = 20, chat_id=None
 ) -> list[RetrievedChunk]:
     """Combine semantic and keyword results via Reciprocal Rank Fusion (RRF)."""
-    semantic = semantic_search(query, db, user_id, top_k=top_k)
-    keyword = keyword_search(query, db, user_id, top_k=top_k)
+    semantic = semantic_search(query, db, user_id, top_k=top_k, chat_id=chat_id)
+    keyword = keyword_search(query, db, user_id, top_k=top_k, chat_id=chat_id)
 
     # Reciprocal Rank Fusion: score = sum(1 / (k + rank))
     # k=60 is the standard constant from the RRF paper.

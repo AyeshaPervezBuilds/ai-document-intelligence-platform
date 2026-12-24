@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, String, DateTime, ForeignKey, Text
+from sqlalchemy import BigInteger, Column, String, DateTime, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -18,6 +18,7 @@ class Document(Base):
         nullable=False,
         index=True,
     )
+    chat_id = Column(BigInteger, nullable=True, index=True)
     filename = Column(String(255), nullable=False)
     file_path = Column(Text, nullable=False)
     file_size = Column(String, nullable=False)

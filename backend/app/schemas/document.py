@@ -11,6 +11,7 @@ class DocumentOut(BaseModel):
     file_size: str
     content_type: str | None
     status: str
+    chat_id: int | None = None
     created_at: datetime
 
     class Config:

@@ -31,6 +31,7 @@ MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    chat_id: int | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -67,6 +68,7 @@ async def upload_document(
         file_size=str(len(contents)),
         content_type=file.content_type,
         status="uploaded",
+        chat_id=chat_id,
     )
     db.add(document)
     db.commit()

@@ -14,6 +14,7 @@ export default function DashboardPage() {
   const [docsLoading, setDocsLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [current, setCurrent] = useState(() => Date.now());
 
   useEffect(() => { if (!loading && !user) router.replace("/login"); }, [user, loading, router]);
   useEffect(() => { if (user) loadDocuments(); }, [user]);
@@ -27,7 +28,7 @@ export default function DashboardPage() {
   const upload = async (file?: File) => {
     if (!file || uploading) return;
     setUploading(true);
-    try { await api.uploadDocument(file); toast.success(`"${file.name}" uploaded!`); await loadDocuments(); }
+    try { await api.uploadDocument(file, current); toast.success(`"${file.name}" uploaded!`); await loadDocuments(); }
     catch (err) { toast.error(err instanceof Error ? err.message : "Upload failed"); }
     finally { setUploading(false); }
   };
@@ -39,6 +40,8 @@ export default function DashboardPage() {
   };
 
   if (loading || !user) return <div className="d">Loading…</div>;
+
+  const shown = documents.filter((d) => d.chat_id === current);
 
   const files = (
     <div className="files">
@@ -52,7 +55,7 @@ export default function DashboardPage() {
       </label>
       <ul className="docs">
         {docsLoading && <li>Loading…</li>}
-        {documents.map((doc) => (
+        {shown.map((doc) => (
           <li key={doc.id} className="chip">
             <div>📄 {doc.filename}<small>{doc.status}</small></div>
             <button aria-label={`Delete ${doc.filename}`} onClick={() => remove(doc.id)}>✕</button>
@@ -62,5 +65,6 @@ export default function DashboardPage() {
     </div>
   );
 
-  return <Chat email={user.email} onLogout={logout} files={files} />;
+  return <Chat email={user.email} onLogout={logout} files={files} current={current} setCurrent={setCurrent} firstFile={shown[0]?.filename}
+    onDeleted={(id) => setDocuments((d) => d.filter((x) => x.chat_id !== id))} />;
 }

@@ -13,7 +13,7 @@ function usedSources(msg: Msg) {
   return (msg.citations || []).filter((c) => used.length === 0 || used.includes(String(c.index)));
 }
 
-export default function Chat({ email, onLogout, files }: { email: string; onLogout: () => void; files: ReactNode }) {
+export default function Chat({ email, onLogout, files, current, setCurrent, firstFile, onDeleted }: { email: string; onLogout: () => void; files: ReactNode; current: number; setCurrent: (id: number) => void; firstFile?: string; onDeleted: (id: number) => void }) {
   const key = `chats:${email}`;
   const [chats, setChats] = useState<Session[]>([]);
   const saved = useRef(new Map<number, Session>());
@@ -42,7 +42,6 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
     });
   }, [chats]);
 
-  const [current, setCurrent] = useState(() => Date.now());
   const [menu, setMenu] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -52,6 +51,10 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
 
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [messages.length]);
 
+  useEffect(() => {
+    if (firstFile) setChats((p) => p.some((c) => c.id === current) ? p : [{ id: current, title: firstFile.slice(0, 40), messages: [] }, ...p]);
+  }, [current, firstFile]);
+
   const open = (id: number) => { setCurrent(id); setSource(null); setMenu(false); };
   const add = (id: number, msg: Msg) => setChats((p) =>
     p.some((c) => c.id === id) ? p.map((c) => c.id === id ? { ...c, messages: [...c.messages, msg] } : c)
@@ -60,7 +63,7 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
   const submit = async (e: FormEvent) => {
     e.preventDefault(); const q = input.trim(); if (!q || loading) return;
     const id = current; setInput(""); add(id, { role: "user", content: q }); setLoading(true);
-    try { const res = await api.queryDocuments(q, 5); add(id, { role: "assistant", content: res.answer, citations: res.citations }); }
+    try { const res = await api.queryDocuments(q, 5, id); add(id, { role: "assistant", content: res.answer, citations: res.citations }); }
     catch { add(id, { role: "assistant", content: "Error connecting to server." }); }
     finally { setLoading(false); }
   };
@@ -80,7 +83,7 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
             {chats.map((c) => (
               <div key={c.id} className="row">
                 <button onClick={() => open(c.id)}>{c.title}</button>
-                <button aria-label="Delete chat" onClick={() => { if (confirm("Delete this chat?")) api.deleteChat(c.id).then(() => setChats((p) => p.filter((x) => x.id !== c.id))).catch(() => alert("Delete failed")); }}>✕</button>
+                <button aria-label="Delete chat" onClick={() => { if (confirm("Delete this chat AND its files?")) api.deleteChat(c.id).then(() => { setChats((p) => p.filter((x) => x.id !== c.id)); onDeleted(c.id); if (c.id === current) open(Date.now()); }).catch(() => alert("Delete failed")); }}>✕</button>
               </div>
             ))}
           </div>
