@@ -79,3 +79,8 @@ main .rounded-2xl.p-6 {
 .md table { border-collapse: collapse; margin: 8px 0; }
 .md table th, .md table td { border: 1px solid #c4b5f5; padding: 6px 10px; text-align: left; vertical-align: top; }
 .md table th { background: #ebe5fb; }
+
+/* PINK ANSWER BUBBLE */
+[class*="bg-slate-900/70"] { background-color: #ffe4f0; border-color: #f7b8d4; color: #4a2350; }
+[class*="bg-slate-900/70"] .md th { background: #ffcfe3; }
+[class*="bg-slate-900/70"] .md table th, [class*="bg-slate-900/70"] .md table td { border-color: #f0a6c8; }
