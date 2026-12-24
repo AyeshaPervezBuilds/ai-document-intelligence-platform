@@ -20,7 +20,19 @@ class Citation(BaseModel):
     score: float
 
 
+from pydantic import model_validator
+from app.services.replies import NoInfo
+
 class QueryResponse(BaseModel):
+    found: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def mark_not_found(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("answer"), NoInfo):
+            data = {**data, "found": False, "citations": []}
+        return data
+
     answer: str
     citations: list[Citation]
     query: str 

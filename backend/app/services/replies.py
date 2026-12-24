@@ -8,8 +8,11 @@ NO_INFO = [
     "Your documents don't give me enough to answer this one.",
 ]
 
+class NoInfo(str):
+    pass
+
 def vary(answer):
     text = str(answer).strip().strip('"')
     if text.startswith("I don't have enough information") and len(text) < 120:
-        return random.choice(NO_INFO)
+        return NoInfo(random.choice(NO_INFO))
     return answer

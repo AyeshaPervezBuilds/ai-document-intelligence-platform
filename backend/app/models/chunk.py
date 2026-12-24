@@ -4,7 +4,7 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, Text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 
 from app.db.session import Base
 
@@ -30,4 +30,4 @@ class Chunk(Base):
     embedding = Column(Vector(EMBEDDING_DIM), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
-    document = relationship("Document", backref="chunks") 
+    document = relationship("Document", backref=backref("chunks", cascade="all, delete-orphan")) 

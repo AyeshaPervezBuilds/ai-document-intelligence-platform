@@ -129,8 +129,6 @@ def delete_document(
     except OSError:
         pass  # Don't fail the request if file removal fails
 
-    from sqlalchemy import text
-    db.execute(text("DELETE FROM chunks WHERE document_id = :i"), {"i": str(document.id)})
     db.delete(document)
     db.commit()
     return None 

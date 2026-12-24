@@ -38,37 +38,29 @@ export default function DashboardPage() {
     catch { toast.error("Delete failed"); }
   };
 
-  if (loading || !user) return <div className="app" style={{ placeItems: "center" }}>Loading…</div>;
+  if (loading || !user) return <div className="d">Loading…</div>;
 
-  return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand"><span className="logo">DI</span>Document Intelligence</div>
-        <label className={`drop ${dragging ? "over" : ""}`}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files?.[0]); }}>
-          <input type="file" accept=".pdf,.txt,.docx" hidden disabled={uploading}
-            onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
-          {uploading ? "Uploading…" : "+ Upload document"}
-          <small>PDF, DOCX or TXT</small>
-        </label>
-        <span className="muted">YOUR DOCUMENTS ({documents.length})</span>
-        <ul className="docs">
-          {docsLoading && <li>Loading…</li>}
-          {documents.map((doc) => (
-            <li key={doc.id}>
-              <div style={{ minWidth: 0 }}><div className="name" title={doc.filename}>{doc.filename}</div><span className="muted">{doc.status}</span></div>
-              <button aria-label={`Delete ${doc.filename}`} onClick={() => remove(doc.id)}>✕</button>
-            </li>
-          ))}
-        </ul>
-        <div className="account">{user.email}<button onClick={logout}>Sign out</button></div>
-      </aside>
-      <main className="main">
-        <div className="top">Chat with your documents</div>
-        <Chat />
-      </main>
+  const files = (
+    <div className="files">
+      <label className={`drop ${dragging ? "over" : ""}`}
+        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files?.[0]); }}>
+        <input type="file" accept=".pdf,.txt,.docx" hidden disabled={uploading}
+          onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+        {uploading ? "Uploading…" : "+ Upload"}
+      </label>
+      <ul className="docs">
+        {docsLoading && <li>Loading…</li>}
+        {documents.map((doc) => (
+          <li key={doc.id} className="chip">
+            <div>📄 {doc.filename}<small>{doc.status}</small></div>
+            <button aria-label={`Delete ${doc.filename}`} onClick={() => remove(doc.id)}>✕</button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
+
+  return <Chat email={user.email} onLogout={logout} files={files} />;
 }
