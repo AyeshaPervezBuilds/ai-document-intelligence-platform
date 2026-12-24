@@ -17,6 +17,8 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(documents.router)
 app.include_router(query.router)
+from app.routers import chats
+app.include_router(chats.router)
 
 
 @app.get("/health")

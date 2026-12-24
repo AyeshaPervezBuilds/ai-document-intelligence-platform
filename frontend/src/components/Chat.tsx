@@ -15,9 +15,33 @@ function usedSources(msg: Msg) {
 
 export default function Chat({ email, onLogout, files }: { email: string; onLogout: () => void; files: ReactNode }) {
   const key = `chats:${email}`;
-  const [chats, setChats] = useState<Session[]>(() => {
-    try { return JSON.parse(localStorage.getItem(key) || "[]"); } catch { return []; }
-  });
+  const [chats, setChats] = useState<Session[]>([]);
+  const saved = useRef(new Map<number, Session>());
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const remote = await api.listChats<Session>();
+        let local: Session[] = [];
+        try { local = JSON.parse(localStorage.getItem(key) || "[]"); } catch {}
+        const extra = local.filter((c) => !remote.some((r) => r.id === c.id));
+        for (const c of extra) await api.saveChat(c);
+        localStorage.removeItem(key);
+        const all = [...remote, ...extra];
+        all.forEach((c) => saved.current.set(c.id, c));
+        setChats((now) => [...now, ...all.filter((c) => !now.some((n) => n.id === c.id))]);
+      } catch (err) { console.error("Could not load chats", err); }
+    })();
+  }, [key]);
+
+  useEffect(() => {
+    chats.forEach((c) => {
+      if (saved.current.get(c.id) === c) return;
+      saved.current.set(c.id, c);
+      api.saveChat(c).catch((err) => console.error("Could not save chat", err));
+    });
+  }, [chats]);
+
   const [current, setCurrent] = useState(() => Date.now());
   const [menu, setMenu] = useState(false);
   const [input, setInput] = useState("");
@@ -26,7 +50,6 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
   const end = useRef<HTMLDivElement>(null);
   const messages = chats.find((c) => c.id === current)?.messages || [];
 
-  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(chats)); } catch {} }, [key, chats]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [messages.length]);
 
   const open = (id: number) => { setCurrent(id); setSource(null); setMenu(false); };
@@ -57,7 +80,7 @@ export default function Chat({ email, onLogout, files }: { email: string; onLogo
             {chats.map((c) => (
               <div key={c.id} className="row">
                 <button onClick={() => open(c.id)}>{c.title}</button>
-                <button aria-label="Delete chat" onClick={() => { if (confirm("Delete this chat?")) setChats((p) => p.filter((x) => x.id !== c.id)); }}>✕</button>
+                <button aria-label="Delete chat" onClick={() => { if (confirm("Delete this chat?")) api.deleteChat(c.id).then(() => setChats((p) => p.filter((x) => x.id !== c.id))).catch(() => alert("Delete failed")); }}>✕</button>
               </div>
             ))}
           </div>
