@@ -1,5 +1,7 @@
 "use client"; 
 
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useState, FormEvent, useRef, useEffect } from "react";
 import * as api from "@/lib/api";
 
@@ -32,14 +34,14 @@ export default function Chat() {
         {messages.length === 0 ? <div className="text-slate-500 text-sm">Ask a question about your documents. Answers will cite sources.</div> : messages.map((msg, i) => (
           <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
             <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${msg.role === "user" ? "bg-blue-600 text-white" : "bg-slate-900/70 border border-slate-800 text-slate-100"}`}>
-              <div className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</div>
-              {msg.citations && msg.citations.length > 0 && (
-                <div className="mt-3 pt-3 border-t border-slate-700"><p className="text-xs text-slate-400 mb-2">Sources (click to view):</p><div className="flex flex-wrap gap-2">{msg.citations.map((c) => (<button key={c.index} onClick={() => setActiveCitation(c)} className="text-xs bg-slate-950/50 hover:bg-slate-900 border border-slate-700 rounded-lg p-2"><span className="text-blue-400 font-mono font-bold">[{c.index}]</span> <span className="text-slate-300">{c.document_filename}</span>{c.page_number && <span className="text-slate-500"> • p.{c.page_number}</span>}</button>))}</div></div>
+              {msg.role === "user" ? <div className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</div> : <div className="md text-sm leading-relaxed"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>}
+              {msg.citations && msg.citations.length > 0 && !/^(I couldn't find this|Your files don't seem|I searched your documents|That detail isn't|Your documents don't give|I don't have enough)/.test(msg.content) && (
+                <div className="mt-3 pt-3 border-t border-slate-700"><p className="text-xs text-slate-400 mb-2">Sources (click to view):</p><div className="flex flex-wrap gap-2">{msg.citations.filter((c) => { const used: string[] = (msg.content.match(/[\[【]\s*\d[\d,\s]*/g) || []).join(" ").match(/\d+/g) || []; return used.length === 0 || used.includes(String(c.index)); }).map((c) => (<button key={c.index} onClick={() => setActiveCitation(c)} className="text-xs bg-slate-950/50 hover:bg-slate-900 border border-slate-700 rounded-lg p-2"><span className="text-blue-400 font-mono font-bold">[{c.index}]</span> <span className="text-slate-300">{c.document_filename}</span>{c.page_number && <span className="text-slate-500"> • p.{c.page_number}</span>}</button>))}</div></div>
               )}
             </div>
           </div>
         ))}
-        {loading && <div className="flex justify-start"><div className="bg-slate-900/70 border border-slate-800 text-slate-400 rounded-2xl px-4 py-3 text-sm">Thinking...</div></div>}
+        {loading && <div className="flex justify-start"><div className="bg-slate-900/70 border border-slate-800 text-slate-400 rounded-2xl px-4 py-3 text-sm"><span className="thinker">🐱💭</span> Thinking...</div></div>}
         <div ref={messagesEndRef} />
       </div>
       <form onSubmit={handleSubmit} className="flex gap-2">
