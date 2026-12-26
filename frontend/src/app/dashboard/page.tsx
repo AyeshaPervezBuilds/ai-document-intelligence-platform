@@ -14,7 +14,8 @@ export default function DashboardPage() {
   const [docsLoading, setDocsLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [current, setCurrent] = useState(() => Date.now());
+  const [current, setCurrent] = useState(-1);
+  useEffect(() => { setCurrent(Date.now()); }, []);
 
   useEffect(() => { if (!loading && !user) router.replace("/login"); }, [user, loading, router]);
   useEffect(() => { if (user) loadDocuments(); }, [user]);
