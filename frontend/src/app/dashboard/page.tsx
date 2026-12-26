@@ -19,6 +19,12 @@ export default function DashboardPage() {
   useEffect(() => { if (!loading && !user) router.replace("/login"); }, [user, loading, router]);
   useEffect(() => { if (user) loadDocuments(); }, [user]);
 
+  useEffect(() => {
+    if (!documents.some((d) => d.status !== "ready" && d.status !== "failed")) return;
+    const timer = setTimeout(loadDocuments, 4000);
+    return () => clearTimeout(timer);
+  }, [documents]);
+
   const loadDocuments = async () => {
     try { setDocuments(await api.listDocuments()); }
     catch (err) { toast.error(err instanceof Error ? err.message : "Failed to load"); }

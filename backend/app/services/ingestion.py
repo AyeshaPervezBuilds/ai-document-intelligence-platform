@@ -50,32 +50,26 @@ def ingest_document(document_id, db: Session) -> None:
             raise ValueError("Chunking produced no chunks")
         logger.info(f"Produced {len(chunks)} chunks")
 
-        # 3. Embed (batch for efficiency)
-        logger.info("Generating embeddings...")
-        texts = [c["content"] for c in chunks]
-        vectors = embed_texts(texts)
-
-        # 4. Save
-        logger.info("Saving chunks to database...")
-        # clear any prior chunks (in case of re-ingestion)
+        # 3 + 4. Embed and save in batches, so large files do not exhaust memory
+        BATCH = 32
         db.query(Chunk).filter(Chunk.document_id == document.id).delete()
-        for c, vec in zip(chunks, vectors):
-            db.add(
-                Chunk(
-                    document_id=document.id,
-                    chunk_index=c["chunk_index"],
-                    content=c["content"],
-                    page_number=c["page_number"],
-                    char_start=c["char_start"],
-                    char_end=c["char_end"],
-                    embedding=vec,
-                )
-            )
+        for start in range(0, len(chunks), BATCH):
+            part = chunks[start:start + BATCH]
+            texts = [c["content"].replace("\x00", "") for c in part]
+            for c, text, vec in zip(part, texts, embed_texts(texts)):
+                db.add(Chunk(document_id=document.id, chunk_index=c["chunk_index"],
+                             content=text, page_number=c["page_number"],
+                             char_start=c["char_start"], char_end=c["char_end"],
+                             embedding=vec))
+            document.status = f"processing {min(99, (start + len(part)) * 100 // len(chunks))}%"
+            db.commit()
+
         document.status = "ready"
         db.commit()
         logger.info(f"Ingestion complete for {document.id}")
 
     except Exception as e:
         logger.exception(f"Ingestion failed for {document_id}: {e}")
+        db.rollback()
         document.status = "failed"
         db.commit() 
