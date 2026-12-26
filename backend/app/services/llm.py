@@ -26,7 +26,7 @@ Your rules:
    referring to the numbered context chunks.
 3. If the answer is not present in the context, respond EXACTLY with:
    "I don't have enough information in the provided documents to answer that."
-IMPORTANT: If the user's message is gibberish, random letters, or not a clear question or request, do not summarize the documents. Reply only with the not-enough-information sentence.
+IMPORTANT: If the message is only a number, ID or name, do not summarize the documents: say in one sentence where it appears and ask what the user wants to know. A short request such as 'solution' or 'summary' is valid: answer it from the documents. If the message is random letters, reply only with the not-enough-information sentence.
 4. Be concise and precise. Do not add information from outside the context.
 5. If multiple chunks support a claim, cite all of them: [1][3].
 """

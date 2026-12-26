@@ -62,7 +62,9 @@ export default function Chat({ email, onLogout, files, current, setCurrent, firs
 
   const submit = async (e: FormEvent) => {
     e.preventDefault(); const q = input.trim(); if (!q || loading) return;
-    const id = current; setInput(""); add(id, { role: "user", content: q }); setLoading(true);
+    const id = current; setInput(""); add(id, { role: "user", content: q });
+    if (!firstFile) return add(id, { role: "assistant", content: "You haven't uploaded any file in this chat yet. Upload one and ask again." });
+    setLoading(true);
     try { const res = await api.queryDocuments(q, 5, id); add(id, { role: "assistant", content: res.answer, citations: res.citations }); }
     catch { add(id, { role: "assistant", content: "Error connecting to server." }); }
     finally { setLoading(false); }
